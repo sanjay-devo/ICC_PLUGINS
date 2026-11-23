@@ -1,0 +1,15 @@
+.iccva-wrap{max-width:1280px}.iccva-subtitle{color:#64748b;margin-top:4px}.iccva-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:22px 0}.iccva-card,.iccva-panel{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:20px;box-shadow:0 1px 2px rgba(15,23,42,.03)}.iccva-card-label{font-size:13px;color:#64748b}.iccva-card-value{font-size:30px;font-weight:700;color:#0f172a;margin-top:8px}.iccva-panel{margin-top:20px}.iccva-panel h2{margin:0 0 16px;font-size:17px}.iccva-table-wrap{width:100%;overflow-x:auto}.iccva-table-wrap table{min-width:850px}.iccva-note{color:#64748b;font-size:12px;margin-top:16px}@media(max-width:900px){.iccva-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.iccva-grid{grid-template-columns:1fr 1fr;gap:9px}.iccva-card{padding:14px}.iccva-card-value{font-size:24px}.iccva-panel{padding:12px}.iccva-wrap h1{font-size:23px}}
+
+.iccva-pages-trigger{font-weight:600;text-decoration:underline;cursor:pointer}
+.iccva-modal{display:none;position:fixed;inset:0;z-index:100100}
+.iccva-modal.is-open{display:block}
+.iccva-modal-backdrop{position:absolute;inset:0;background:rgba(15,23,42,.55)}
+.iccva-modal-dialog{position:relative;width:min(900px,calc(100% - 32px));max-height:calc(100vh - 60px);margin:30px auto;background:#fff;border-radius:10px;box-shadow:0 18px 55px rgba(0,0,0,.22);display:flex;flex-direction:column;overflow:hidden}
+.iccva-modal-header{display:flex;align-items:center;justify-content:space-between;padding:17px 20px;border-bottom:1px solid #e2e8f0}
+.iccva-modal-header h2{font-size:17px;margin:0}
+.iccva-modal-close{border:0;background:transparent;font-size:28px;line-height:1;color:#64748b;cursor:pointer;padding:0 4px}
+.iccva-modal-content{padding:16px 20px;overflow:auto}
+.iccva-modal-loading,.iccva-modal-empty{color:#64748b;margin:8px 0}
+.iccva-pages-table{min-width:620px}
+.iccva-modal-open{overflow:hidden}
+@media(max-width:600px){.iccva-modal-dialog{width:calc(100% - 20px);max-height:calc(100vh - 30px);margin:15px auto}.iccva-modal-header{padding:14px}.iccva-modal-content{padding:12px}.iccva-modal-header h2{font-size:15px}}
