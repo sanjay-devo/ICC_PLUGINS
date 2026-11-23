@@ -27,7 +27,7 @@ ICC Utility Tools owns the shared parent menu and registry. The permanent IDs, p
 
 1. `utility-tools` - Utility Tools - `icc-utility-tools`
 2. `html-block` - HTML Block - `icc-html-block`
-3. `visitor-analytics` - Visitor Analytics - `icc-visitor-analytics`
+3. `visitor-analytics` - Visitor Analytics - `iccva`
 4. `call-request` - Call Request - `icc-call-request`
 5. `smartmember` - SmartMember - `icc-smartmember`
 

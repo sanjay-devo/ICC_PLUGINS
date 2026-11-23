@@ -8,6 +8,7 @@ final class ICCVA_Plugin {
     private string $pageviews;
     private string $emails;
     private string $reports;
+    private bool $standalone_buffer_started = false;
 
     public static function instance(): self {
         if (self::$instance === null) { self::$instance = new self(); }
@@ -27,7 +28,8 @@ final class ICCVA_Plugin {
         add_action('template_redirect', array($this, 'start_standalone_output_tracking'), -1);
         add_action('wp_ajax_iccva_track', array($this, 'track'));
         add_action('wp_ajax_nopriv_iccva_track', array($this, 'track'));
-        add_action('admin_menu', array($this, 'admin_menu'), 99);
+        add_action('plugins_loaded', array($this, 'register_registry_menu'), 20);
+        add_action('admin_menu', array($this, 'register_hidden_admin_pages'), 99);
         add_action('admin_enqueue_scripts', array($this, 'admin_assets'));
         add_action('admin_post_iccva_save_settings', array($this, 'save_settings'));
         add_action('admin_post_iccva_test_email', array($this, 'test_email'));
@@ -118,7 +120,7 @@ final class ICCVA_Plugin {
             UNIQUE KEY report_date (report_date)
         ) $charset;";
         foreach ($sql as $statement) { dbDelta($statement); }
-        update_option('iccva_db_version', ICCVA_VERSION);
+        update_option('iccva_db_version', ICCVA_DB_VERSION);
         if (get_option('iccva_settings', false) === false) {
             add_option('iccva_settings', array(
                 'recipient' => get_option('admin_email'),
@@ -188,7 +190,7 @@ final class ICCVA_Plugin {
                 }
             }
         }
-        update_option('iccva_db_version', ICCVA_VERSION);
+        update_option('iccva_db_version', ICCVA_DB_VERSION);
     }
 
     public function maybe_schedule_report(): void {
@@ -207,7 +209,12 @@ final class ICCVA_Plugin {
      * wp_enqueue_scripts/wp_head/wp_footer can run.
      */
     public function start_standalone_output_tracking(): void {
-        if (is_admin() || is_feed() || (defined('REST_REQUEST') && REST_REQUEST)) {
+        if ($this->standalone_buffer_started || is_admin() || is_feed() || (defined('REST_REQUEST') && REST_REQUEST) || (function_exists('wp_doing_ajax') && wp_doing_ajax()) || (defined('DOING_CRON') && DOING_CRON)) {
+            return;
+        }
+
+        $queried_object = get_queried_object();
+        if (!is_singular() || !($queried_object instanceof WP_Post) || !has_shortcode($queried_object->post_content, 'icc_utility_tool')) {
             return;
         }
 
@@ -216,7 +223,8 @@ final class ICCVA_Plugin {
             return;
         }
 
-        // Use a nested buffer as well; another plugin may already have opened one.
+        $this->standalone_buffer_started = true;
+        // This handler transforms only complete HTML output; it never closes another buffer.
         ob_start(array($this, 'inject_tracking_into_buffered_html'));
     }
 
@@ -229,10 +237,13 @@ final class ICCVA_Plugin {
             return $html;
         }
 
-        // Do not duplicate tracking on pages where WordPress enqueued it normally.
-        if (stripos($html, 'ICCVA_TRACK') !== false || stripos($html, 'iccva-tracker') !== false) {
+        if (!preg_match('/<div\b[^>]*\bclass=["\'][^"\']*\bicc-utility-tool\b/i', $html)) {
             return $html;
         }
+
+        $has_config = (bool) preg_match('/<script\b[^>]*>[\s\S]*?\bICCVA_TRACK\s*=/i', $html);
+        $has_tracker = (bool) preg_match('/<script\b(?=[^>]*\bsrc=["\'][^"\']*(?:iccva-tracker|\/admin\/js\/tracker\.js)(?:[?#][^"\']*)?["\'])[^>]*>/i', $html);
+        if ($has_config && $has_tracker) { return $html; }
 
         $s = $this->settings();
         if (!empty($s['exclude_admins']) && is_user_logged_in() && current_user_can('manage_options')) {
@@ -257,8 +268,8 @@ final class ICCVA_Plugin {
         }
 
         $script_url = esc_url(ICCVA_URL . 'admin/js/tracker.js?ver=' . rawurlencode(ICCVA_VERSION));
-        $injection = '<script>window.ICCVA_TRACK=' . $json . ';</script>'
-            . '<script defer src="' . $script_url . '"></script>';
+        $injection = ($has_config ? '' : '<script>window.ICCVA_TRACK=' . $json . ';</script>')
+            . ($has_tracker ? '' : '<script defer src="' . $script_url . '"></script>');
 
         $updated = preg_replace('/<\/body\s*>/i', $injection . '</body>', $html, 1, $count);
         return ($count > 0 && is_string($updated)) ? $updated : $html;
@@ -494,28 +505,19 @@ final class ICCVA_Plugin {
         $wpdb->query($wpdb->prepare("DELETE FROM {$this->emails} WHERE sent_at < %s LIMIT 5000", $cutoff));
     }
 
-    public function admin_menu(): void {
-        // ICC Plugins is the shared parent menu provided by the ICC plugin suite.
-        // Add a fallback parent only when the Call Request Popup plugin is not active.
-        global $menu;
-        $icc_parent_exists = false;
-        if (is_array($menu)) {
-            foreach ($menu as $menu_item) {
-                if (isset($menu_item[2]) && 'icc-plugins' === $menu_item[2]) {
-                    $icc_parent_exists = true;
-                    break;
-                }
-            }
+    public function register_registry_menu(): void {
+        if (function_exists('icc_plugins_registry_register_v1')) {
+            icc_plugins_registry_register_v1('visitor-analytics', ICCVA_FILE, array($this, 'render_dashboard'), 'manage_options');
+        } elseif (function_exists('icc_plugins_register')) {
+            icc_plugins_register('visitor-analytics', ICCVA_FILE, array($this, 'render_dashboard'), 'manage_options');
+        } elseif (function_exists('icc_plugins_registry_register')) {
+            icc_plugins_registry_register('visitor-analytics', ICCVA_FILE, array($this, 'render_dashboard'), 'manage_options');
+        } else {
+            error_log('ICC Visitor Analytics: no compatible ICC Plugins Registry API is available.');
         }
-        if (!$icc_parent_exists) {
-            add_menu_page('ICC Plugins', 'ICC Plugins', 'manage_options', 'icc-plugins', '__return_null', 'dashicons-screenoptions', 58);
-        }
+    }
 
-        // One visible Visitor Analytics entry. Its internal screens are tabs,
-        // matching the Call Request Popup page layout.
-        add_submenu_page('icc-plugins', 'Visitor Analytics', 'Visitor Analytics', 'manage_options', 'iccva', array($this, 'render_dashboard'));
-
-        // Keep legacy URLs working without adding extra visible sidebar entries.
+    public function register_hidden_admin_pages(): void {
         add_submenu_page(null, 'All Visitors', 'All Visitors', 'manage_options', 'iccva-visitors', array($this, 'render_visitors'));
         add_submenu_page(null, 'Settings', 'Settings', 'manage_options', 'iccva-settings', array($this, 'render_settings'));
     }

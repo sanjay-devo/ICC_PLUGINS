@@ -22,7 +22,7 @@ if ( ! class_exists( 'ICC_Plugins_Registry_V1', false ) ) {
 		const PLUGINS = array(
 			array( 'id' => 'utility-tools', 'sequence' => 1, 'slug' => 'icc-utility-tools', 'title' => 'Utility Tools' ),
 			array( 'id' => 'html-block', 'sequence' => 2, 'slug' => 'icc-html-block', 'title' => 'HTML Block' ),
-			array( 'id' => 'visitor-analytics', 'sequence' => 3, 'slug' => 'icc-visitor-analytics', 'title' => 'Visitor Analytics' ),
+			array( 'id' => 'visitor-analytics', 'sequence' => 3, 'slug' => 'iccva', 'title' => 'Visitor Analytics' ),
 			array( 'id' => 'call-request', 'sequence' => 4, 'slug' => 'icc-call-request', 'title' => 'Call Request' ),
 			array( 'id' => 'smartmember', 'sequence' => 5, 'slug' => 'icc-smartmember', 'title' => 'SmartMember' ),
 		);

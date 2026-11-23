@@ -21,7 +21,7 @@ define( 'ICC_UT_URL', plugin_dir_url( __FILE__ ) );
 require_once ICC_UT_DIR . 'icc-plugins-registry.php';
 
 final class ICC_Utility_Tools {
-	const DB_VERSION = '1.0.0';
+	const DB_VERSION = '1.1.0';
 	const TABLE_SUFFIX = 'icc_utility_tools';
 	const CAPABILITY = 'manage_options';
 	const NONCE_ACTION = 'icc_ut_save_tool';
@@ -29,7 +29,7 @@ final class ICC_Utility_Tools {
 	private static $instance = null;
 	private static $executed_tool_ids = array();
 	private static $tool_php_output = array();
-	private static $declared_php_functions = array();
+	private static $declared_php_symbols = array();
 
 	public static function instance() {
 		if ( null === self::$instance ) {
@@ -40,7 +40,8 @@ final class ICC_Utility_Tools {
 
 	private function __construct() {
 		register_activation_hook( ICC_UT_FILE, array( __CLASS__, 'activate' ) );
-		// Run published tool PHP after all plugins are loaded, but before init/rest_api_init/wp_head.
+		add_action( 'plugins_loaded', array( $this, 'maybe_upgrade_schema' ), -1 );
+		// Bootstrap-scoped snippets can register REST routes and WordPress hooks before init.
 		add_action( 'plugins_loaded', array( $this, 'bootstrap_published_tool_php' ), 0 );
 		add_action( 'plugins_loaded', array( $this, 'register_core_menu' ), 20 );
 		add_action( 'admin_enqueue_scripts', array( $this, 'admin_assets' ) );
@@ -68,6 +69,7 @@ final class ICC_Utility_Tools {
 			slug varchar(190) NOT NULL,
 			html_code longtext NOT NULL,
 			php_code longtext NOT NULL,
+			php_scope varchar(20) NOT NULL DEFAULT 'bootstrap',
 			status varchar(20) NOT NULL DEFAULT 'draft',
 			page_id bigint(20) unsigned NOT NULL DEFAULT 0,
 			seo_title text NULL,
@@ -92,6 +94,24 @@ final class ICC_Utility_Tools {
 		self::seed_default_tools();
 	}
 
+	public function maybe_upgrade_schema() {
+		if ( version_compare( (string) get_option( 'icc_ut_db_version', '0' ), self::DB_VERSION, '>=' ) ) {
+			return;
+		}
+		global $wpdb;
+		$table = self::table_name();
+		$columns = $wpdb->get_col( "SHOW COLUMNS FROM {$table}", 0 );
+		if ( ! is_array( $columns ) ) {
+			return;
+		}
+		if ( ! in_array( 'php_scope', $columns, true ) ) {
+			if ( false === $wpdb->query( "ALTER TABLE {$table} ADD php_scope varchar(20) NOT NULL DEFAULT 'bootstrap' AFTER php_code" ) ) {
+				return;
+			}
+		}
+		update_option( 'icc_ut_db_version', self::DB_VERSION );
+	}
+
 	private static function seed_default_tools() {
 		global $wpdb;
 		$defaults = array(
@@ -114,7 +134,13 @@ final class ICC_Utility_Tools {
 			icc_plugins_register( 'utility-tools', ICC_UT_FILE, array( $this, 'admin_page' ), self::CAPABILITY );
 			return;
 		}
-		icc_plugins_registry_register_v1( 'utility-tools', ICC_UT_FILE, array( $this, 'admin_page' ), self::CAPABILITY );
+		if ( function_exists( 'icc_plugins_registry_register_v1' ) ) {
+			icc_plugins_registry_register_v1( 'utility-tools', ICC_UT_FILE, array( $this, 'admin_page' ), self::CAPABILITY );
+		} elseif ( function_exists( 'icc_plugins_registry_register' ) ) {
+			icc_plugins_registry_register( 'utility-tools', ICC_UT_FILE, array( $this, 'admin_page' ), self::CAPABILITY );
+		} else {
+			error_log( 'ICC Utility Tools: no compatible ICC Plugins Registry API is available.' );
+		}
 	}
 
 	public function admin_assets( $hook ) {
@@ -228,7 +254,14 @@ final class ICC_Utility_Tools {
 			<section class="icc-ut-panel">
 				<div class="icc-ut-code-heading"><h3>PHP Code</h3><div><button type="button" class="button icc-ut-copy" data-target="icc-ut-php">Copy Code</button> <button type="button" class="button icc-ut-clear" data-target="icc-ut-php">Clear</button></div></div>
 				<textarea id="icc-ut-php" name="php_code" class="icc-ut-code icc-ut-code-php" spellcheck="false" placeholder="Paste PHP processing code here. Do not include opening or closing PHP tags."><?php echo esc_textarea( $value( 'php_code' ) ); ?></textarea>
-				<p class="description">PHP runs on the WordPress server during early WordPress bootstrap for published tools, so hooks such as init, rest_api_init and wp_head can register. PHP code runs only on the server and is not executed in Live Preview. Use only trusted administrator-authored code.</p><div class="notice notice-info inline"><p><strong>PHP Preview:</strong> PHP code runs on the server and cannot be executed in this HTML preview.</p></div>
+				<p class="description">PHP is evaluated as server-side code, not in a secure sandbox. New tools run PHP only when the tool renders; existing tools keep their previous early execution scope until changed. Use only trusted administrator-authored code. PHP is not executed in Live Preview.</p>
+				<label for="icc-ut-php-scope">PHP Execution Scope</label>
+				<select id="icc-ut-php-scope" name="php_scope">
+					<option value="bootstrap" <?php selected( $value( 'php_scope', 'render' ), 'bootstrap' ); ?>>Every request, early (needed to register REST routes or WordPress hooks)</option>
+					<option value="frontend" <?php selected( $value( 'php_scope', 'render' ), 'frontend' ); ?>>Frontend requests only, early</option>
+					<option value="render" <?php selected( $value( 'php_scope', 'render' ), 'render' ); ?>>Only when this tool renders (too late to register early hooks)</option>
+				</select>
+				<div class="notice notice-info inline"><p><strong>PHP Preview:</strong> PHP code runs on the server and cannot be executed in this HTML preview.</p></div>
 			</section>
 			<section class="icc-ut-panel">
 				<div class="icc-ut-code-heading"><h3>Live Preview</h3><div class="icc-ut-preview-controls"><button type="button" class="button is-active" data-size="desktop">Desktop</button><button type="button" class="button" data-size="tablet">Tablet</button><button type="button" class="button" data-size="mobile">Mobile</button><button type="button" class="button icc-ut-refresh">Refresh</button></div></div>
@@ -288,7 +321,8 @@ final class ICC_Utility_Tools {
 			'title' => $title,
 			'slug' => $slug,
 			'html_code' => isset( $_POST['html_code'] ) ? wp_unslash( $_POST['html_code'] ) : '',
-			'php_code' => isset( $_POST['php_code'] ) ? wp_unslash( $_POST['php_code'] ) : '',
+				'php_code' => isset( $_POST['php_code'] ) ? wp_unslash( $_POST['php_code'] ) : '',
+				'php_scope' => isset( $_POST['php_scope'] ) && in_array( sanitize_key( wp_unslash( $_POST['php_scope'] ) ), array( 'bootstrap', 'frontend', 'render' ), true ) ? sanitize_key( wp_unslash( $_POST['php_scope'] ) ) : 'render',
 			'status' => $status,
 			'seo_title' => isset( $_POST['seo_title'] ) ? sanitize_text_field( wp_unslash( $_POST['seo_title'] ) ) : '',
 			'seo_description' => isset( $_POST['seo_description'] ) ? sanitize_textarea_field( wp_unslash( $_POST['seo_description'] ) ) : '',
@@ -408,11 +442,7 @@ final class ICC_Utility_Tools {
 	}
 
 	/**
-	 * Bootstrap PHP snippets for every published tool early in the request.
-	 *
-	 * plugins_loaded runs before init, rest_api_init and wp_head. This lets
-	 * snippets register REST routes and frontend hooks without depending on
-	 * a shortcode being rendered.
+	 * Bootstrap tools whose selected scope allows early request execution.
 	 */
 	public function bootstrap_published_tool_php() {
 		static $bootstrapped = false;
@@ -429,37 +459,150 @@ final class ICC_Utility_Tools {
 		}
 
 		foreach ( $tools as $tool ) {
-			$this->execute_tool_php_once( $tool );
+			$scope = isset( $tool->php_scope ) ? $tool->php_scope : 'bootstrap';
+			if ( 'bootstrap' === $scope || ( 'frontend' === $scope && $this->is_frontend_request() ) ) {
+				$this->execute_tool_php_once( $tool );
+			}
 		}
 	}
 
 	/**
-	 * Return named global function declarations found in a snippet.
-	 * This preflight prevents a second tool from fatally redeclaring a function.
+	 * Return top-level global declarations that can be checked before eval.
 	 */
-	private function get_snippet_function_names( $code ) {
-		$names = array();
+	private function get_snippet_declarations( $code ) {
+		$declarations = array( 'function' => array(), 'class' => array(), 'interface' => array(), 'trait' => array(), 'enum' => array(), 'constant' => array() );
 		if ( ! function_exists( 'token_get_all' ) ) {
-			return $names;
+			return $declarations;
 		}
 		$tokens = token_get_all( "<?php\n" . $code );
-		$count  = count( $tokens );
+		$count = count( $tokens );
+		$depth = 0;
 		for ( $i = 0; $i < $count; $i++ ) {
-			if ( ! is_array( $tokens[ $i ] ) || T_FUNCTION !== $tokens[ $i ][0] ) {
+			$token = $tokens[ $i ];
+			if ( '}' === $token ) {
+				$depth--;
+			}
+			if ( ! is_array( $token ) || 0 !== $depth ) {
+				if ( '{' === $token ) {
+					$depth++;
+				}
+				continue;
+			}
+			if ( T_CONST === $token[0] ) {
+				$j = $i + 1;
+				while ( $j < $count && is_array( $tokens[ $j ] ) && in_array( $tokens[ $j ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+					$j++;
+				}
+				if ( isset( $tokens[ $j ] ) && is_array( $tokens[ $j ] ) && T_STRING === $tokens[ $j ][0] ) {
+					$declarations['constant'][] = $tokens[ $j ][1];
+				}
+				continue;
+			}
+			$type = null;
+			if ( T_FUNCTION === $token[0] ) {
+				$type = 'function';
+			} elseif ( T_CLASS === $token[0] || T_INTERFACE === $token[0] || T_TRAIT === $token[0] || ( defined( 'T_ENUM' ) && T_ENUM === $token[0] ) ) {
+				$type = T_CLASS === $token[0] ? 'class' : ( T_INTERFACE === $token[0] ? 'interface' : ( T_TRAIT === $token[0] ? 'trait' : 'enum' ) );
+			}
+			if ( null === $type ) {
+				if ( '{' === $token ) {
+					$depth++;
+				}
 				continue;
 			}
 			$j = $i + 1;
 			while ( $j < $count && is_array( $tokens[ $j ] ) && in_array( $tokens[ $j ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
 				$j++;
 			}
-			if ( isset( $tokens[ $j ] ) && '&' === $tokens[ $j ] ) {
+			if ( 'function' === $type && isset( $tokens[ $j ] ) && '&' === $tokens[ $j ] ) {
 				$j++;
 			}
 			if ( isset( $tokens[ $j ] ) && is_array( $tokens[ $j ] ) && T_STRING === $tokens[ $j ][0] ) {
-				$names[] = strtolower( $tokens[ $j ][1] );
+				$declarations[ $type ][] = $tokens[ $j ][1];
+			}
+			if ( '{' === $token ) {
+				$depth++;
 			}
 		}
-		return $names;
+		for ( $i = 0; $i < $count; $i++ ) {
+			if ( ! is_array( $tokens[ $i ] ) || T_STRING !== $tokens[ $i ][0] || 0 !== strcasecmp( $tokens[ $i ][1], 'define' ) ) {
+				continue;
+			}
+			$j = $i + 1;
+			while ( $j < $count && is_array( $tokens[ $j ] ) && T_WHITESPACE === $tokens[ $j ][0] ) {
+				$j++;
+			}
+			if ( ! isset( $tokens[ $j ] ) || '(' !== $tokens[ $j ] ) {
+				continue;
+			}
+			$j++;
+			while ( $j < $count && is_array( $tokens[ $j ] ) && T_WHITESPACE === $tokens[ $j ][0] ) {
+				$j++;
+			}
+			if ( isset( $tokens[ $j ] ) && is_array( $tokens[ $j ] ) && T_CONSTANT_ENCAPSED_STRING === $tokens[ $j ][0] ) {
+				$name = trim( $tokens[ $j ][1], "'\"" );
+				if ( preg_match( '/^[A-Za-z_][A-Za-z0-9_]*$/', $name ) ) {
+					$declarations['constant'][] = $name;
+				}
+			}
+		}
+		return $declarations;
+	}
+
+	private function is_frontend_request() {
+		$request_uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) $_SERVER['REQUEST_URI'] : '';
+		$is_rest_request = ( defined( 'REST_REQUEST' ) && REST_REQUEST )
+			|| ( function_exists( 'wp_is_serving_rest_request' ) && wp_is_serving_rest_request() )
+			|| isset( $_GET['rest_route'] )
+			|| (bool) preg_match( '#/(?:wp-json)(?:/|$)#', $request_uri );
+		return ! is_admin()
+			&& ( ! function_exists( 'wp_doing_ajax' ) || ! wp_doing_ajax() )
+			&& ! $is_rest_request
+			&& ( ! defined( 'DOING_CRON' ) || ! DOING_CRON );
+	}
+
+	private function snippet_symbol_exists( $type, $name ) {
+		$key = 'constant' === $type ? $name : strtolower( $name );
+		if ( isset( self::$declared_php_symbols[ $type ][ $key ] ) ) {
+			return true;
+		}
+		switch ( $type ) {
+			case 'function':
+				return function_exists( $name );
+			case 'class':
+				return class_exists( $name, false );
+			case 'interface':
+				return interface_exists( $name, false );
+			case 'trait':
+				return trait_exists( $name, false );
+			case 'enum':
+				return function_exists( 'enum_exists' ) && enum_exists( $name, false );
+			case 'constant':
+				return defined( $name );
+		}
+		return false;
+	}
+
+	private function snippet_mutates_output_buffers( $code ) {
+		if ( ! function_exists( 'token_get_all' ) ) {
+			return false;
+		}
+		$mutators = array( 'ob_clean', 'ob_end_clean', 'ob_end_flush', 'ob_flush', 'ob_get_clean', 'ob_get_flush', 'ob_implicit_flush', 'ob_start' );
+		foreach ( token_get_all( "<?php\n" . $code ) as $token ) {
+			if ( ! is_array( $token ) ) {
+				continue;
+			}
+			if ( T_STRING === $token[0] && in_array( strtolower( $token[1] ), $mutators, true ) ) {
+				return true;
+			}
+			if ( ( defined( 'T_NAME_FULLY_QUALIFIED' ) && T_NAME_FULLY_QUALIFIED === $token[0] ) || ( defined( 'T_NAME_QUALIFIED' ) && T_NAME_QUALIFIED === $token[0] ) || ( defined( 'T_NAME_RELATIVE' ) && T_NAME_RELATIVE === $token[0] ) ) {
+				$name_parts = explode( '\\', strtolower( ltrim( $token[1], '\\' ) ) );
+				if ( in_array( end( $name_parts ), $mutators, true ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -481,22 +624,29 @@ final class ICC_Utility_Tools {
 			self::$tool_php_output[ $id ] = '';
 			return;
 		}
-
-		$function_names = $this->get_snippet_function_names( $code );
-		$seen_function_names = array();
-		foreach ( $function_names as $function_name ) {
-			if ( isset( $seen_function_names[ $function_name ] ) || function_exists( $function_name ) || isset( self::$declared_php_functions[ $function_name ] ) ) {
-				$message = sprintf( 'ICC Utility Tools: skipped PHP for tool #%d (%s) because function "%s" is already declared by PHP or another tool.', $id, $tool->title, $function_name );
-				error_log( $message );
-				self::$tool_php_output[ $id ] = '';
-				return;
-			}
-			$seen_function_names[ $function_name ] = true;
+		if ( $this->snippet_mutates_output_buffers( $code ) ) {
+			error_log( sprintf( 'ICC Utility Tools: skipped PHP for tool #%d (%s) because it directly manipulates output buffers.', $id, $tool->title ) );
+			self::$tool_php_output[ $id ] = '';
+			return;
 		}
-		$function_names = array_keys( $seen_function_names );
+
+		$declarations = $this->get_snippet_declarations( $code );
+		$seen_symbols = array();
+		foreach ( $declarations as $type => $names ) {
+			foreach ( $names as $name ) {
+				$key = 'constant' === $type ? $name : strtolower( $name );
+				if ( isset( $seen_symbols[ $type ][ $key ] ) || $this->snippet_symbol_exists( $type, $name ) ) {
+					error_log( sprintf( 'ICC Utility Tools: skipped PHP for tool #%d (%s) because %s "%s" is already declared.', $id, $tool->title, $type, $name ) );
+					self::$tool_php_output[ $id ] = '';
+					return;
+				}
+				$seen_symbols[ $type ][ $key ] = true;
+			}
+		}
 
 		$base_level = ob_get_level();
 		ob_start();
+		$owned_level = ob_get_level();
 		try {
 			$icc_utility_tool = $tool;
 			// Only manage_options users can author code; published snippets are intentionally run publicly.
@@ -509,15 +659,18 @@ final class ICC_Utility_Tools {
 		}
 
 		$output = '';
-		while ( ob_get_level() > $base_level ) {
+		if ( ob_get_level() === $owned_level ) {
 			$chunk = ob_get_clean();
-			if ( false !== $chunk ) {
-				$output = $chunk . $output;
-			}
+			$output = false === $chunk ? '' : $chunk;
+		} elseif ( ob_get_level() > $base_level ) {
+			error_log( sprintf( 'ICC Utility Tools: left output buffers untouched after tool #%d changed buffer nesting.', $id ) );
 		}
 		self::$tool_php_output[ $id ] = $output;
-		foreach ( $function_names as $function_name ) {
-			self::$declared_php_functions[ $function_name ] = $id;
+		foreach ( $declarations as $type => $names ) {
+			foreach ( $names as $name ) {
+				$key = 'constant' === $type ? $name : strtolower( $name );
+				self::$declared_php_symbols[ $type ][ $key ] = $id;
+			}
 		}
 	}
 
@@ -525,7 +678,8 @@ final class ICC_Utility_Tools {
 		$id = absint( $tool->id );
 		// Fallback for non-standard execution environments; normal WP requests
 		// have already bootstrapped all published snippets on plugins_loaded.
-		if ( ! isset( self::$executed_tool_ids[ $id ] ) ) {
+		$scope = isset( $tool->php_scope ) ? $tool->php_scope : 'bootstrap';
+		if ( ! isset( self::$executed_tool_ids[ $id ] ) && 'render' === $scope ) {
 			$this->execute_tool_php_once( $tool );
 		}
 		$php_output = isset( self::$tool_php_output[ $id ] ) ? self::$tool_php_output[ $id ] : '';
