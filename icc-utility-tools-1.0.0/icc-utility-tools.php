@@ -22,7 +22,7 @@ require_once ICC_UT_DIR . 'icc-plugins-registry.php';
 
 final class ICC_Utility_Tools {
 	const DB_VERSION = '1.1.0';
-	const BUNDLED_TOOLS_VERSION = '4';
+	const BUNDLED_TOOLS_VERSION = '10';
 	const TABLE_SUFFIX = 'icc_utility_tools';
 	const CAPABILITY = 'manage_options';
 	const NONCE_ACTION = 'icc_ut_save_tool';
@@ -160,6 +160,9 @@ final class ICC_Utility_Tools {
 			$tool_folder = basename( dirname( $html_file ) );
 			$slug = sanitize_title( str_replace( '_', ' ', $tool_folder ) );
 			$title = ucwords( str_replace( '_', ' ', $tool_folder ) );
+			if ( 'image-to-pdf' === $slug ) {
+				$title = 'Image to PDF';
+			}
 			$data = array(
 				'category' => 'image',
 				'title' => $title,
@@ -185,6 +188,13 @@ final class ICC_Utility_Tools {
 				$data['seo_title'] = 'Image Format Converter Online | JPG, PNG & WEBP';
 				$data['seo_description'] = 'Convert images online to PNG, JPG or WEBP. Upload JPG, PNG, WEBP, GIF or BMP files up to 10 MB and download your converted image in seconds.';
 				$data['seo_keywords'] = 'image format converter, convert image online, JPG to PNG, PNG to JPG, WEBP converter';
+				$data['og_title'] = $data['seo_title'];
+				$data['og_description'] = $data['seo_description'];
+			}
+			if ( 'image-to-pdf' === $slug ) {
+				$data['seo_title'] = 'Image to PDF Converter Online | JPG, PNG & WEBP';
+				$data['seo_description'] = 'Convert JPG, PNG and WEBP images into a PDF online. Combine multiple images, choose page size and orientation, and download one clean PDF file.';
+				$data['seo_keywords'] = 'image to PDF, JPG to PDF, PNG to PDF, WEBP to PDF, combine images into PDF';
 				$data['og_title'] = $data['seo_title'];
 				$data['og_description'] = $data['seo_description'];
 			}
