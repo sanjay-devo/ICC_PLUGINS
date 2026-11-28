@@ -22,6 +22,7 @@ require_once ICC_UT_DIR . 'icc-plugins-registry.php';
 
 final class ICC_Utility_Tools {
 	const DB_VERSION = '1.1.0';
+	const BUNDLED_TOOLS_VERSION = '4';
 	const TABLE_SUFFIX = 'icc_utility_tools';
 	const CAPABILITY = 'manage_options';
 	const NONCE_ACTION = 'icc_ut_save_tool';
@@ -41,8 +42,10 @@ final class ICC_Utility_Tools {
 	private function __construct() {
 		register_activation_hook( ICC_UT_FILE, array( __CLASS__, 'activate' ) );
 		add_action( 'plugins_loaded', array( $this, 'maybe_upgrade_schema' ), -1 );
+		add_action( 'plugins_loaded', array( $this, 'sync_bundled_image_tools' ), -1 );
 		// Bootstrap-scoped snippets can register REST routes and WordPress hooks before init.
 		add_action( 'plugins_loaded', array( $this, 'bootstrap_published_tool_php' ), 0 );
+		add_action( 'init', array( $this, 'publish_bundled_image_tool_pages' ), 20 );
 		add_action( 'plugins_loaded', array( $this, 'register_core_menu' ), 20 );
 		add_action( 'admin_enqueue_scripts', array( $this, 'admin_assets' ) );
 		add_action( 'admin_post_icc_ut_save_tool', array( $this, 'handle_save' ) );
@@ -126,6 +129,129 @@ final class ICC_Utility_Tools {
 					$wpdb->insert( self::table_name(), array( 'category' => $category, 'title' => $title, 'slug' => $slug, 'html_code' => '', 'php_code' => '', 'status' => 'draft', 'created_at' => current_time( 'mysql' ), 'updated_at' => current_time( 'mysql' ) ) );
 				}
 			}
+		}
+	}
+
+	public function sync_bundled_image_tools() {
+		if ( self::BUNDLED_TOOLS_VERSION === get_option( 'icc_ut_bundled_image_tools_version' ) ) {
+			return;
+		}
+
+		$files = glob( ICC_UT_DIR . 'tools/image_tools/*/code.html' );
+		if ( ! is_array( $files ) || empty( $files ) ) {
+			return;
+		}
+
+		global $wpdb;
+		$tool_ids = array();
+		$now = current_time( 'mysql' );
+		foreach ( $files as $html_file ) {
+			$php_file = dirname( $html_file ) . '/code.php';
+			if ( ! is_readable( $html_file ) || ! is_readable( $php_file ) ) {
+				continue;
+			}
+
+			$html_code = file_get_contents( $html_file );
+			$php_code = file_get_contents( $php_file );
+			if ( false === $html_code || false === $php_code || '' === trim( $html_code ) || '' === trim( $php_code ) ) {
+				continue;
+			}
+
+			$tool_folder = basename( dirname( $html_file ) );
+			$slug = sanitize_title( str_replace( '_', ' ', $tool_folder ) );
+			$title = ucwords( str_replace( '_', ' ', $tool_folder ) );
+			$data = array(
+				'category' => 'image',
+				'title' => $title,
+				'slug' => $slug,
+				'html_code' => $html_code,
+				'php_code' => $php_code,
+				'php_scope' => 'bootstrap',
+				'status' => 'publish',
+				'seo_title' => $title . ' Online',
+				'seo_description' => 'Use ' . $title . ' online with ICC Utility Tools.',
+				'seo_keywords' => '',
+				'seo_robots' => 'index,follow',
+				'favicon_url' => '',
+				'featured_image_url' => '',
+				'canonical_url' => '',
+				'og_title' => $title . ' Online',
+				'og_description' => 'Use ' . $title . ' online with ICC Utility Tools.',
+				'og_image_url' => '',
+				'updated_at' => $now,
+			);
+
+			if ( 'image-format-converter' === $slug ) {
+				$data['seo_title'] = 'Image Format Converter Online | JPG, PNG & WEBP';
+				$data['seo_description'] = 'Convert images online to PNG, JPG or WEBP. Upload JPG, PNG, WEBP, GIF or BMP files up to 10 MB and download your converted image in seconds.';
+				$data['seo_keywords'] = 'image format converter, convert image online, JPG to PNG, PNG to JPG, WEBP converter';
+				$data['og_title'] = $data['seo_title'];
+				$data['og_description'] = $data['seo_description'];
+			}
+
+			$tool_id = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . self::table_name() . ' WHERE category = %s AND slug = %s LIMIT 1', 'image', $slug ) );
+			if ( $tool_id ) {
+				if ( false === $wpdb->update( self::table_name(), $data, array( 'id' => $tool_id ) ) ) {
+					continue;
+				}
+			} else {
+				$data['created_at'] = $now;
+				if ( false === $wpdb->insert( self::table_name(), $data ) ) {
+					continue;
+				}
+				$tool_id = (int) $wpdb->insert_id;
+			}
+
+			if ( $tool_id ) {
+				$tool_ids[] = $tool_id;
+			}
+		}
+
+		if ( empty( $tool_ids ) ) {
+			return;
+		}
+
+		update_option( 'icc_ut_bundled_image_tool_ids', array_values( array_unique( $tool_ids ) ) );
+		update_option( 'icc_ut_bundled_image_tools_version', self::BUNDLED_TOOLS_VERSION );
+	}
+
+	public function publish_bundled_image_tool_pages() {
+		if ( self::BUNDLED_TOOLS_VERSION === get_option( 'icc_ut_bundled_image_pages_version' ) ) {
+			return;
+		}
+
+		$tool_ids = get_option( 'icc_ut_bundled_image_tool_ids', array() );
+		if ( empty( $tool_ids ) || ! is_array( $tool_ids ) ) {
+			return;
+		}
+
+		global $wpdb;
+		$all_pages_published = true;
+		foreach ( $tool_ids as $tool_id ) {
+			$tool = $this->get_tool( absint( $tool_id ) );
+			if ( ! $tool || 'publish' !== $tool->status ) {
+				$all_pages_published = false;
+				continue;
+			}
+
+			$page_id = $this->create_or_update_page( absint( $tool_id ), (array) $tool, 'publish' );
+			if ( is_wp_error( $page_id ) || ! $page_id ) {
+				$all_pages_published = false;
+				continue;
+			}
+
+			$permalink = get_permalink( $page_id );
+			$page_data = array( 'page_id' => absint( $page_id ) );
+			if ( $permalink ) {
+				$page_data['canonical_url'] = esc_url_raw( $permalink );
+			}
+			if ( false === $wpdb->update( self::table_name(), $page_data, array( 'id' => absint( $tool_id ) ) ) ) {
+				$all_pages_published = false;
+			}
+		}
+
+		if ( $all_pages_published ) {
+			update_option( 'icc_ut_bundled_image_pages_version', self::BUNDLED_TOOLS_VERSION );
 		}
 	}
 
